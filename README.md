@@ -1,0 +1,2 @@
+# The-ManaStar
+MTG horoscopes
