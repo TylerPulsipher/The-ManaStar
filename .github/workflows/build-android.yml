@@ -1,3 +1,8 @@
+
+
+
+    
+  
 name: Build Android APK
 
 on:
@@ -31,6 +36,9 @@ jobs:
           test -f "$project_dir/settings.gradle"
           printf 'directory=%s\n' "$project_dir" >> "$GITHUB_OUTPUT"
       - name: Build and verify the debug APK
+        env:
+          MANASTAR_SUPABASE_URL: ${{ vars.MANASTAR_SUPABASE_URL }}
+          MANASTAR_SUPABASE_PUBLISHABLE_KEY: ${{ vars.MANASTAR_SUPABASE_PUBLISHABLE_KEY }}
         working-directory: ${{ steps.project.outputs.directory }}
         run: |
           gradle --no-daemon assembleDebug
@@ -41,3 +49,4 @@ jobs:
           name: Mana-Zodiac-APK
           path: ${{ runner.temp }}/Mana-Zodiac.apk
           if-no-files-found: error
+
