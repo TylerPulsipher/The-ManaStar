@@ -30,8 +30,6 @@ jobs:
           fi
           test -f "$project_dir/settings.gradle"
           printf 'directory=%s\n' "$project_dir" >> "$GITHUB_OUTPUT"
-      - name: Install the Android SDK packages
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
       - name: Build and verify the debug APK
         working-directory: ${{ steps.project.outputs.directory }}
         run: |
