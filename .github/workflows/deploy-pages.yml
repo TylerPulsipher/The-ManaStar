@@ -1,0 +1,54 @@
+
+    
+  
+name: Deploy ManaStar PWA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: manastar-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract website
+        run: |
+          unzip -q Mana-Zodiac-Android.zip -d "$RUNNER_TEMP/manastar"
+          test -f "$RUNNER_TEMP/manastar/web/index.html"
+      - name: Configure public browser client
+        env:
+          MANASTAR_SUPABASE_URL: ${{ vars.MANASTAR_SUPABASE_URL }}
+          MANASTAR_SUPABASE_PUBLISHABLE_KEY: ${{ vars.MANASTAR_SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          url=os.environ.get('MANASTAR_SUPABASE_URL','')
+          key=os.environ.get('MANASTAR_SUPABASE_PUBLISHABLE_KEY','')
+          if url and not re.fullmatch(r'https://[a-z0-9-]+\.supabase\.co/?',url): raise SystemExit('Invalid project URL')
+          if key and not re.fullmatch(r'sb_publishable_[A-Za-z0-9_-]+',key): raise SystemExit('Use only a publishable key, never a secret key')
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])/'manastar/web/config.js'
+          p.write_text('window.MANASTAR_CONFIG = '+json.dumps({'url':url,'key':key})+';\n')
+          PY
+      - name: Fetch card catalog
+        run: |
+          curl --fail --silent --show-error --max-time 30 --user-agent 'ManaStar/0.9.0 (PWA build)' --header 'Accept: application/json' https://api.scryfall.com/catalog/card-names -o "$RUNNER_TEMP/manastar/web/card-names.json" || rm -f "$RUNNER_TEMP/manastar/web/card-names.json"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/manastar/web
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
