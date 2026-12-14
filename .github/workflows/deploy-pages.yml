@@ -6,12 +6,8 @@ on:
         description: "Only for a new site with no recoverable catalog (resets historical draws)"
         type: boolean
         default: false
-      visual_batch:
-        description: "Maximum new printings to index (initial build can take longer)"
-        type: number
-        default: 5000
   schedule:
-    - cron: "23 9 * * *"
+    - cron: "23 */6 * * *"
 permissions:
   contents: read
   pages: write
@@ -22,6 +18,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
       - name: Extract website
@@ -53,13 +50,26 @@ jobs:
             --output "$RUNNER_TEMP/manastar/web/card-names.json" "${args[@]}"
       - name: Install visual index dependencies
         run: python3 -m pip install --upgrade numpy pillow ijson
-      - name: Extend Scryfall visual index
-        env:
-          VISUAL_BATCH: ${{ inputs.visual_batch || 5000 }}
+      - name: Restore visual index checkpoint
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/manastar-index-checkpoint
+          key: manastar-visual-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: manastar-visual-v1-
+      - name: Build complete Scryfall visual index
         run: |
           python3 "$RUNNER_TEMP/manastar/tools/build-visual-index.py" \
             --previous-url "https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/visual-index.bin" \
-            --output "$RUNNER_TEMP/manastar/web/visual-index.bin" --limit "$VISUAL_BATCH" --seconds 1800
+            --output "$RUNNER_TEMP/manastar/web/visual-index.bin" \
+            --checkpoint "$RUNNER_TEMP/manastar-index-checkpoint/visual-index.bin" \
+            --limit 0 --seconds 16200
+          cat "$RUNNER_TEMP/manastar/web/visual-index-status.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Save visual index checkpoint
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/manastar-index-checkpoint
+          key: manastar-visual-v1-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
