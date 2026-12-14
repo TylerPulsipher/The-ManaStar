@@ -1,0 +1,75 @@
+name: Build ManaStar Artwork Database
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 */6 * * *'
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: manastar-visual-index
+  cancel-in-progress: false
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract indexing tools
+        run: unzip -q Mana-Zodiac-Android.zip -d "$RUNNER_TEMP/manastar"
+      - name: Install index dependencies
+        run: python3 -m pip install numpy pillow ijson
+      - name: Restore durable snapshot and previous cache
+        run: |
+          python3 "$RUNNER_TEMP/manastar/tools/visual-snapshot.py" restore \
+            --repo "$GITHUB_REPOSITORY" \
+            --site "https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}" \
+            --output "$RUNNER_TEMP/manastar-seed"
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/manastar-index-checkpoint
+          key: manastar-visual-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: manastar-visual-v1-
+      - name: Index missing Scryfall images (no count cap)
+        run: |
+          mkdir -p "$RUNNER_TEMP/manastar-index"
+          python3 "$RUNNER_TEMP/manastar/tools/build-visual-index.py" \
+            --seed "$RUNNER_TEMP/manastar-seed/visual-index.bin" \
+            --output "$RUNNER_TEMP/manastar-index/visual-index.bin" \
+            --checkpoint "$RUNNER_TEMP/manastar-index-checkpoint/visual-index.bin" \
+            --limit 0 --seconds 16200
+          cat "$RUNNER_TEMP/manastar-index/visual-index-status.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Save recoverable cache
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/manastar-index-checkpoint
+          key: manastar-visual-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Publish durable database snapshot
+        id: snapshot
+        run: |
+          python3 "$RUNNER_TEMP/manastar/tools/visual-snapshot.py" bundle \
+            --directory "$RUNNER_TEMP/manastar-index" --output "$RUNNER_TEMP/visual-index.zip"
+          tag=manastar-visual-index-v1
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title 'ManaStar artwork database' --notes 'Automatically maintained compact scanner index; not an app release.' --prerelease --latest=false
+          fi
+          gh release upload "$tag" "$RUNNER_TEMP/visual-index.zip" --clobber --repo "$GITHUB_REPOSITORY"
+      - name: Publish updated index to website
+        run: |
+          gh workflow run deploy-pages.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
+      - name: Check upstream indexing health
+        if: ${{ !cancelled() }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])/'manastar-index/visual-index-status.json'
+          if not p.exists(): raise SystemExit('No index status generated')
+          m=json.loads(p.read_text())
+          if m.get('status') in ('restricted','catalog_error'):
+              raise SystemExit('Index refresh interrupted by upstream access or catalog error. Check the indexing log. Existing saved records are retained.')
+          print('Complete for available images' if m.get('complete') else 'Partial index saved; next run resumes remaining printings')
+          PY
